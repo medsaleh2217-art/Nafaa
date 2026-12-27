@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /api/
+
+# Replace the domain below after connecting your custom domain or Vercel URL:
+# Sitemap: https://YOUR-DOMAIN.vercel.app/sitemap.xml
+Sitemap: /sitemap.xml

@@ -1,0 +1,655 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import {
+  BOOTSTRAP_ADMIN_EMAIL,
+  DEFAULT_ABOUT_INFO,
+  DEFAULT_ACTIVITIES,
+  DEFAULT_CONTACT_INFO,
+  DEFAULT_GALLERY,
+  DEFAULT_NEWS,
+  DEFAULT_PROJECTS,
+  DEFAULT_SITE_SETTINGS,
+} from '../data/defaults';
+import type {
+  AboutInfo,
+  Activity,
+  AdminEmailEntry,
+  AdminUser,
+  ContactInfo,
+  ContactMessage,
+  GalleryPhoto,
+  NewsArticle,
+  Project,
+  SiteSettings,
+} from '../types/association';
+import {
+  buildDocId,
+  MAX_ADMIN_DISPLAY_NAME_LEN,
+  normalizeAdminEmail,
+  sanitizeOptionalUrl,
+  sanitizeSlug,
+  validateAdminEmailInput,
+} from '../utils/association';
+
+export interface PublicSiteBundle {
+  settings: SiteSettings;
+  about: AboutInfo;
+  contact: ContactInfo;
+  projects: Project[];
+  activities: Activity[];
+  news: NewsArticle[];
+  gallery: GalleryPhoto[];
+  hasRemoteProjects: boolean;
+}
+
+export async function fetchPublicSiteData(): Promise<PublicSiteBundle> {
+  const [settingsSnap, aboutSnap, contactSnap, projectsSnap, activitiesSnap, newsSnap, gallerySnap] =
+    await Promise.all([
+      getDoc(doc(db, 'site_settings', 'main')).catch(() => null),
+      getDoc(doc(db, 'about_info', 'main')).catch(() => null),
+      getDoc(doc(db, 'contact_info', 'main')).catch(() => null),
+      getDocs(collection(db, 'projects')).catch(() => null),
+      getDocs(collection(db, 'activities')).catch(() => null),
+      getDocs(collection(db, 'news')).catch(() => null),
+      getDocs(collection(db, 'gallery_photos')).catch(() => null),
+    ]);
+
+  const settings: SiteSettings = settingsSnap?.exists()
+    ? { ...DEFAULT_SITE_SETTINGS, ...(settingsSnap.data() as Partial<SiteSettings>) }
+    : DEFAULT_SITE_SETTINGS;
+
+  const remoteAbout = aboutSnap?.exists() ? (aboutSnap.data() as Partial<AboutInfo>) : undefined;
+  const pickText = (remote: string | undefined, fallback: string | undefined) =>
+    remote && remote.trim().length > 0 ? remote : fallback ?? '';
+  const pickList = (remote: string[] | undefined, fallback: string[] | undefined) =>
+    remote && remote.length > 0 ? remote : fallback ?? [];
+
+  const about: AboutInfo = remoteAbout
+    ? {
+        ...DEFAULT_ABOUT_INFO,
+        ...remoteAbout,
+        definition: pickText(remoteAbout.definition, DEFAULT_ABOUT_INFO.definition),
+        originAndJourney: pickText(remoteAbout.originAndJourney, DEFAULT_ABOUT_INFO.originAndJourney),
+        foundingStory: pickText(remoteAbout.foundingStory, DEFAULT_ABOUT_INFO.foundingStory),
+        founder: pickText(remoteAbout.founder, DEFAULT_ABOUT_INFO.founder),
+        currentManagement: pickText(remoteAbout.currentManagement, DEFAULT_ABOUT_INFO.currentManagement),
+        vision: pickText(remoteAbout.vision, DEFAULT_ABOUT_INFO.vision),
+        mission: pickText(remoteAbout.mission, DEFAULT_ABOUT_INFO.mission),
+        goals: pickList(remoteAbout.goals, DEFAULT_ABOUT_INFO.goals),
+        values: pickList(remoteAbout.values, DEFAULT_ABOUT_INFO.values),
+      }
+    : DEFAULT_ABOUT_INFO;
+
+  const remoteContact = contactSnap?.exists()
+    ? (contactSnap.data() as Partial<ContactInfo>)
+    : undefined;
+  const contact: ContactInfo = remoteContact
+    ? {
+        ...DEFAULT_CONTACT_INFO,
+        ...remoteContact,
+        phones: pickList(remoteContact.phones, DEFAULT_CONTACT_INFO.phones),
+        locationText: pickText(remoteContact.locationText, DEFAULT_CONTACT_INFO.locationText),
+        facebookUrl: pickText(remoteContact.facebookUrl, DEFAULT_CONTACT_INFO.facebookUrl),
+      }
+    : DEFAULT_CONTACT_INFO;
+
+  const remoteProjects: Project[] = projectsSnap
+    ? projectsSnap.docs.map((d) => ({ ...(d.data() as Omit<Project, 'id'>), id: d.id }))
+    : [];
+  const defaultProjectMap = new Map(DEFAULT_PROJECTS.map((p) => [p.id, p]));
+  const projects =
+    remoteProjects.length > 0
+      ? [...remoteProjects]
+          .map((proj) => {
+            const fallback = defaultProjectMap.get(proj.id) ?? defaultProjectMap.get(proj.slug);
+            if (!fallback) return proj;
+            return {
+              ...proj,
+              mainImageUrl: proj.mainImageUrl?.trim() ? proj.mainImageUrl : fallback.mainImageUrl,
+              galleryUrls:
+                proj.galleryUrls && proj.galleryUrls.length > 0
+                  ? proj.galleryUrls
+                  : fallback.galleryUrls,
+            };
+          })
+          .sort((a, b) => (a.order ?? 99) - (b.order ?? 99))
+      : DEFAULT_PROJECTS;
+
+  const remoteActivities: Activity[] = activitiesSnap
+    ? activitiesSnap.docs
+        .map((d) => ({ ...(d.data() as Omit<Activity, 'id'>), id: d.id }))
+        .sort((a, b) => b.year - a.year || b.date.localeCompare(a.date))
+    : [];
+  const activities = remoteActivities.length > 0 ? remoteActivities : DEFAULT_ACTIVITIES;
+
+  const remoteNews: NewsArticle[] = newsSnap
+    ? newsSnap.docs
+        .map((d) => ({ ...(d.data() as Omit<NewsArticle, 'id'>), id: d.id }))
+        .sort((a, b) => b.publishDate.localeCompare(a.publishDate))
+    : [];
+  const news = remoteNews.length > 0 ? remoteNews : DEFAULT_NEWS;
+
+  const remoteGallery: GalleryPhoto[] = gallerySnap
+    ? gallerySnap.docs
+        .map((d) => ({ ...(d.data() as Omit<GalleryPhoto, 'id'>), id: d.id }))
+        .sort((a, b) => b.year - a.year)
+    : [];
+  const gallery = remoteGallery.length > 0 ? remoteGallery : DEFAULT_GALLERY;
+
+  return {
+    settings,
+    about,
+    contact,
+    projects,
+    activities,
+    news,
+    gallery,
+    hasRemoteProjects: remoteProjects.length > 0,
+  };
+}
+
+export async function checkIsAdminDocument(uid: string): Promise<boolean> {
+  try {
+    const snap = await getDoc(doc(db, 'admins', uid));
+    return snap.exists();
+  } catch {
+    return false;
+  }
+}
+
+export async function checkAdminAccess(
+  uid: string,
+  email: string | null | undefined
+): Promise<{ isAdmin: boolean; isSuperAdmin: boolean }> {
+  const normalized = email ? normalizeAdminEmail(email) : '';
+  if (normalized && normalized === normalizeAdminEmail(BOOTSTRAP_ADMIN_EMAIL)) {
+    return { isAdmin: true, isSuperAdmin: true };
+  }
+
+  let isAdmin = false;
+  let isSuperAdmin = false;
+
+  try {
+    const uidSnap = await getDoc(doc(db, 'admins', uid));
+    if (uidSnap.exists()) {
+      isAdmin = true;
+      if ((uidSnap.data() as { role?: string }).role === 'super_admin') {
+        isSuperAdmin = true;
+      }
+    }
+  } catch {
+    // Ignore permission errors when user is not in /admins
+  }
+
+  if (normalized && (!isAdmin || !isSuperAdmin)) {
+    try {
+      const emailSnap = await getDoc(doc(db, 'admin_emails', normalized));
+      if (emailSnap.exists()) {
+        isAdmin = true;
+        if ((emailSnap.data() as { role?: string }).role === 'super_admin') {
+          isSuperAdmin = true;
+        }
+      }
+    } catch {
+      // Ignore permission errors when user is not in /admin_emails
+    }
+  }
+
+  return { isAdmin, isSuperAdmin };
+}
+
+export async function submitContactMessage(payload: {
+  senderName: string;
+  senderContact: string;
+  subject: string;
+  message: string;
+  website?: string;
+}): Promise<void> {
+  // Server-side anti-spam & rate limit check
+  const guardRes = await fetch('/api/contact-guard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ website: payload.website ?? '' }),
+  });
+
+  if (!guardRes.ok) {
+    const data = (await guardRes.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || 'تعذر التحقق من الإرسال. يرجى المحاولة لاحقاً.');
+  }
+
+  const messageId = buildDocId('msg');
+  const path = `contact_messages/${messageId}`;
+  try {
+    await setDoc(doc(db, 'contact_messages', messageId), {
+      senderName: payload.senderName.slice(0, 120),
+      senderContact: payload.senderContact.slice(0, 150),
+      subject: payload.subject.slice(0, 160),
+      message: payload.message.slice(0, 3000),
+      status: 'unread',
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>): Promise<void> {
+  const path = 'site_settings/main';
+  try {
+    await setDoc(doc(db, 'site_settings', 'main'), {
+      logoUrl: sanitizeOptionalUrl(settings.logoUrl) || DEFAULT_SITE_SETTINGS.logoUrl,
+      heroImageUrl: sanitizeOptionalUrl(settings.heroImageUrl),
+      heroTitle: settings.heroTitle.trim().slice(0, 160),
+      heroSubtitle: settings.heroSubtitle.trim().slice(0, 500),
+      aboutSummary: (settings.aboutSummary ?? '').trim().slice(0, 1200),
+      missionHighlight: (settings.missionHighlight ?? '').trim().slice(0, 1200),
+      ctaTitle: (settings.ctaTitle ?? '').trim().slice(0, 220),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveAboutInfo(about: Omit<AboutInfo, 'updatedAt'>): Promise<void> {
+  const path = 'about_info/main';
+  try {
+    await setDoc(doc(db, 'about_info', 'main'), {
+      definition: about.definition.trim().slice(0, 3000),
+      originAndJourney: (about.originAndJourney ?? '').trim().slice(0, 3000),
+      foundingStory: (about.foundingStory ?? '').trim().slice(0, 3000),
+      founder: (about.founder ?? '').trim().slice(0, 500),
+      currentManagement: (about.currentManagement ?? '').trim().slice(0, 2000),
+      vision: about.vision.trim().slice(0, 1500),
+      mission: about.mission.trim().slice(0, 1500),
+      goals: (about.goals ?? []).slice(0, 15).map((g) => g.trim().slice(0, 300)).filter(Boolean),
+      values: (about.values ?? []).slice(0, 15).map((v) => v.trim().slice(0, 300)).filter(Boolean),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveContactInfo(contact: Omit<ContactInfo, 'updatedAt'>): Promise<void> {
+  const path = 'contact_info/main';
+  try {
+    await setDoc(doc(db, 'contact_info', 'main'), {
+      phones: (contact.phones ?? []).slice(0, 5).map((p) => p.trim().slice(0, 40)).filter(Boolean),
+      whatsapp: (contact.whatsapp ?? '').trim().slice(0, 100),
+      email: (contact.email ?? '').trim().slice(0, 150),
+      locationText: contact.locationText.trim().slice(0, 300),
+      mapEmbedUrl: sanitizeOptionalUrl(contact.mapEmbedUrl),
+      facebookUrl: sanitizeOptionalUrl(contact.facebookUrl, 300),
+      workingHours: (contact.workingHours ?? '').trim().slice(0, 200),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveProject(
+  project: Omit<Project, 'id' | 'createdAt' | 'updatedAt'>,
+  existingId?: string
+): Promise<string> {
+  const id = existingId && /^[a-zA-Z0-9_-]+$/.test(existingId) ? existingId : buildDocId('proj');
+  const path = `projects/${id}`;
+  const cleanPayload = {
+    title: project.title.trim().slice(0, 160),
+    slug: sanitizeSlug(project.slug || id),
+    category: project.category.trim().slice(0, 80),
+    summary: project.summary.trim().slice(0, 450),
+    description: project.description.trim().slice(0, 6000),
+    goals: (project.goals ?? []).slice(0, 15).map((g) => g.trim().slice(0, 300)).filter(Boolean),
+    mainImageUrl: sanitizeOptionalUrl(project.mainImageUrl),
+    galleryUrls: (project.galleryUrls ?? []).slice(0, 15).map((u) => sanitizeOptionalUrl(u)).filter(Boolean),
+    executionDate: (project.executionDate ?? '').trim().slice(0, 60),
+    order: Number.isFinite(project.order) ? Math.max(0, Math.min(1000, project.order)) : 1,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const snap = await getDoc(doc(db, 'projects', id));
+    if (snap.exists()) {
+      await updateDoc(doc(db, 'projects', id), cleanPayload);
+    } else {
+      await setDoc(doc(db, 'projects', id), {
+        ...cleanPayload,
+        createdAt: serverTimestamp(),
+      });
+    }
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function seedDefaultProjectsToFirestore(): Promise<void> {
+  for (const proj of DEFAULT_PROJECTS) {
+    await saveProject(
+      {
+        title: proj.title,
+        slug: proj.slug,
+        category: proj.category,
+        summary: proj.summary,
+        description: proj.description,
+        goals: proj.goals ?? [],
+        mainImageUrl: proj.mainImageUrl ?? '',
+        galleryUrls: proj.galleryUrls ?? [],
+        executionDate: proj.executionDate ?? '',
+        order: proj.order,
+      },
+      proj.id
+    );
+  }
+}
+
+export async function removeProject(id: string): Promise<void> {
+  const path = `projects/${id}`;
+  try {
+    await deleteDoc(doc(db, 'projects', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function saveActivity(
+  activity: Omit<Activity, 'id' | 'createdAt' | 'updatedAt'>,
+  existingId?: string
+): Promise<string> {
+  const id = existingId && /^[a-zA-Z0-9_-]+$/.test(existingId) ? existingId : buildDocId('act');
+  const path = `activities/${id}`;
+  const cleanPayload = {
+    title: activity.title.trim().slice(0, 200),
+    summary: activity.summary.trim().slice(0, 500),
+    details: (activity.details ?? '').trim().slice(0, 6000),
+    year: Math.max(1990, Math.min(2100, Math.trunc(activity.year))),
+    date: activity.date.trim().slice(0, 40),
+    category: activity.category.trim().slice(0, 80),
+    projectId: (activity.projectId ?? '').trim().slice(0, 128),
+    projectTitle: (activity.projectTitle ?? '').trim().slice(0, 160),
+    imageUrls: (activity.imageUrls ?? []).slice(0, 15).map((u) => sanitizeOptionalUrl(u)).filter(Boolean),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (existingId) {
+      await updateDoc(doc(db, 'activities', id), cleanPayload);
+    } else {
+      await setDoc(doc(db, 'activities', id), {
+        ...cleanPayload,
+        createdAt: serverTimestamp(),
+      });
+    }
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function removeActivity(id: string): Promise<void> {
+  const path = `activities/${id}`;
+  try {
+    await deleteDoc(doc(db, 'activities', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function saveNewsArticle(
+  article: Omit<NewsArticle, 'id' | 'createdAt' | 'updatedAt'>,
+  existingId?: string
+): Promise<string> {
+  const id = existingId && /^[a-zA-Z0-9_-]+$/.test(existingId) ? existingId : buildDocId('news');
+  const path = `news/${id}`;
+  const cleanPayload = {
+    title: article.title.trim().slice(0, 220),
+    summary: article.summary.trim().slice(0, 500),
+    content: article.content.trim().slice(0, 10000),
+    imageUrl: sanitizeOptionalUrl(article.imageUrl),
+    publishDate: article.publishDate.trim().slice(0, 40),
+    category: (article.category ?? '').trim().slice(0, 80),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (existingId) {
+      await updateDoc(doc(db, 'news', id), cleanPayload);
+    } else {
+      await setDoc(doc(db, 'news', id), {
+        ...cleanPayload,
+        createdAt: serverTimestamp(),
+      });
+    }
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function removeNewsArticle(id: string): Promise<void> {
+  const path = `news/${id}`;
+  try {
+    await deleteDoc(doc(db, 'news', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function saveGalleryPhoto(
+  photo: Omit<GalleryPhoto, 'id' | 'createdAt'>
+): Promise<string> {
+  const id = buildDocId('photo');
+  const path = `gallery_photos/${id}`;
+  try {
+    await setDoc(doc(db, 'gallery_photos', id), {
+      title: photo.title.trim().slice(0, 200),
+      imageUrl: sanitizeOptionalUrl(photo.imageUrl),
+      year: Math.max(1990, Math.min(2100, Math.trunc(photo.year))),
+      category: photo.category.trim().slice(0, 80),
+      activityTitle: (photo.activityTitle ?? '').trim().slice(0, 200),
+      caption: (photo.caption ?? '').trim().slice(0, 400),
+      createdAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function removeGalleryPhoto(id: string): Promise<void> {
+  const path = `gallery_photos/${id}`;
+  try {
+    await deleteDoc(doc(db, 'gallery_photos', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchContactMessages(): Promise<ContactMessage[]> {
+  const path = 'contact_messages';
+  try {
+    const snap = await getDocs(collection(db, 'contact_messages'));
+    return snap.docs
+      .map((d) => ({ ...(d.data() as Omit<ContactMessage, 'id'>), id: d.id }))
+      .sort((a, b) => {
+        const tA = (a.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
+        const tB = (b.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
+        return tB - tA;
+      });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function markMessageStatus(id: string, status: 'read' | 'unread'): Promise<void> {
+  const path = `contact_messages/${id}`;
+  try {
+    await updateDoc(doc(db, 'contact_messages', id), { status });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function removeContactMessage(id: string): Promise<void> {
+  const path = `contact_messages/${id}`;
+  try {
+    await deleteDoc(doc(db, 'contact_messages', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchAdmins(): Promise<AdminUser[]> {
+  const path = 'admins';
+  try {
+    const snap = await getDocs(collection(db, 'admins'));
+    return snap.docs.map((d) => ({ ...(d.data() as Omit<AdminUser, 'uid'>), uid: d.id }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchAdminEmails(): Promise<AdminEmailEntry[]> {
+  const path = 'admin_emails';
+  try {
+    const snap = await getDocs(collection(db, 'admin_emails'));
+    return snap.docs
+      .map((d) => {
+        const data = d.data() as Omit<AdminEmailEntry, 'email'> & { email?: string };
+        return {
+          ...data,
+          email: data.email || d.id,
+        };
+      })
+      .sort((a, b) => a.email.localeCompare(b.email));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function addAdminEmail(input: {
+  email: string;
+  displayName?: string;
+  role: 'admin' | 'super_admin';
+}): Promise<string> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.email || !currentUser.emailVerified) {
+    throw new Error('يرجى تسجيل الدخول بحساب مشرف رئيسي موثق.');
+  }
+
+  const check = validateAdminEmailInput(
+    input.email,
+    input.displayName ?? '',
+    BOOTSTRAP_ADMIN_EMAIL
+  );
+  if (!check.valid || !check.normalizedEmail) {
+    throw new Error(check.error || 'بيانات البريد الإلكتروني غير صالحة.');
+  }
+
+  const emailKey = check.normalizedEmail;
+  const path = `admin_emails/${emailKey}`;
+
+  try {
+    const existingSnap = await getDoc(doc(db, 'admin_emails', emailKey));
+    if (existingSnap.exists()) {
+      throw new Error('هذا البريد الإلكتروني مضاف بالفعل إلى قائمة المشرفين.');
+    }
+
+    const payload: Record<string, unknown> = {
+      email: emailKey,
+      role: input.role,
+      addedBy: normalizeAdminEmail(currentUser.email),
+      createdAt: serverTimestamp(),
+    };
+    if (check.sanitizedDisplayName) {
+      payload.displayName = check.sanitizedDisplayName;
+    }
+
+    await setDoc(doc(db, 'admin_emails', emailKey), payload);
+    return emailKey;
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('مضاف بالفعل')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateAdminEmail(
+  email: string,
+  updates: { displayName?: string; role: 'admin' | 'super_admin' }
+): Promise<void> {
+  const emailKey = normalizeAdminEmail(email);
+  const path = `admin_emails/${emailKey}`;
+  try {
+    await updateDoc(doc(db, 'admin_emails', emailKey), {
+      displayName: (updates.displayName ?? '').trim().slice(0, MAX_ADMIN_DISPLAY_NAME_LEN),
+      role: updates.role,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function removeAdminEmail(email: string): Promise<void> {
+  const emailKey = normalizeAdminEmail(email);
+  if (emailKey === normalizeAdminEmail(BOOTSTRAP_ADMIN_EMAIL)) {
+    throw new Error('لا يمكن حذف حساب المشرف الرئيسي.');
+  }
+  const path = `admin_emails/${emailKey}`;
+  try {
+    await deleteDoc(doc(db, 'admin_emails', emailKey));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function uploadAssociationImage(file: File): Promise<string> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('يرجى تسجيل الدخول بحساب الإدارة لرفع الصور.');
+  }
+  const idToken = await user.getIdToken();
+
+  const dataBase64 = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('تعذر قراءة ملف الصورة.'));
+    reader.readAsDataURL(file);
+  });
+
+  const res = await fetch('/api/upload', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      mimeType: file.type,
+      dataBase64,
+    }),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+  if (!res.ok || !data.url) {
+    throw new Error(data.error || 'فشل رفع الصورة.');
+  }
+  return data.url;
+}
+
+// Keep unused imports clean: orderBy, limit reserved for paginated future views
+void orderBy;
+void limit;

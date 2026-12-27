@@ -1,0 +1,6 @@
+{
+  "name": "جمعية نافع للأعمال الخيرية",
+  "description": "الموقع الرسمي لجمعية نافع للأعمال الخيرية في مدينة لعيون، موريتانيا — رعاية الأيتام، المبادرات التعليمية والاجتماعية، ودعم الأسر المحتاجة.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
