@@ -11,6 +11,20 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
+
+function getDbOrThrow() {
+  if (!db) {
+    throw new Error('خدمة قاعدة البيانات غير مهيأة في هذه الاستضافة بعد.');
+  }
+  return db;
+}
+
+function getAuthOrThrow() {
+  if (!auth) {
+    throw new Error('خدمة تسجيل الدخول غير مهيأة في هذه الاستضافة بعد.');
+  }
+  return auth;
+}
 import {
   BOOTSTRAP_ADMIN_EMAIL,
   DEFAULT_ABOUT_INFO,
@@ -54,15 +68,28 @@ export interface PublicSiteBundle {
 }
 
 export async function fetchPublicSiteData(): Promise<PublicSiteBundle> {
+  if (!db) {
+    return {
+      settings: DEFAULT_SITE_SETTINGS,
+      about: DEFAULT_ABOUT_INFO,
+      contact: DEFAULT_CONTACT_INFO,
+      projects: DEFAULT_PROJECTS,
+      activities: DEFAULT_ACTIVITIES,
+      news: DEFAULT_NEWS,
+      gallery: DEFAULT_GALLERY,
+      hasRemoteProjects: false,
+    };
+  }
+  const firestore = db;
   const [settingsSnap, aboutSnap, contactSnap, projectsSnap, activitiesSnap, newsSnap, gallerySnap] =
     await Promise.all([
-      getDoc(doc(db, 'site_settings', 'main')).catch(() => null),
-      getDoc(doc(db, 'about_info', 'main')).catch(() => null),
-      getDoc(doc(db, 'contact_info', 'main')).catch(() => null),
-      getDocs(collection(db, 'projects')).catch(() => null),
-      getDocs(collection(db, 'activities')).catch(() => null),
-      getDocs(collection(db, 'news')).catch(() => null),
-      getDocs(collection(db, 'gallery_photos')).catch(() => null),
+      getDoc(doc(firestore, 'site_settings', 'main')).catch(() => null),
+      getDoc(doc(firestore, 'about_info', 'main')).catch(() => null),
+      getDoc(doc(firestore, 'contact_info', 'main')).catch(() => null),
+      getDocs(collection(firestore, 'projects')).catch(() => null),
+      getDocs(collection(firestore, 'activities')).catch(() => null),
+      getDocs(collection(firestore, 'news')).catch(() => null),
+      getDocs(collection(firestore, 'gallery_photos')).catch(() => null),
     ]);
 
   const settings: SiteSettings = settingsSnap?.exists()
@@ -160,6 +187,7 @@ export async function fetchPublicSiteData(): Promise<PublicSiteBundle> {
 }
 
 export async function checkIsAdminDocument(uid: string): Promise<boolean> {
+  if (!db) return false;
   try {
     const snap = await getDoc(doc(db, 'admins', uid));
     return snap.exists();
@@ -172,6 +200,10 @@ export async function checkAdminAccess(
   uid: string,
   email: string | null | undefined
 ): Promise<{ isAdmin: boolean; isSuperAdmin: boolean }> {
+  if (!db) {
+    return { isAdmin: false, isSuperAdmin: false };
+  }
+  const firestore = db;
   const normalized = email ? normalizeAdminEmail(email) : '';
   if (normalized && normalized === normalizeAdminEmail(BOOTSTRAP_ADMIN_EMAIL)) {
     return { isAdmin: true, isSuperAdmin: true };
@@ -181,7 +213,7 @@ export async function checkAdminAccess(
   let isSuperAdmin = false;
 
   try {
-    const uidSnap = await getDoc(doc(db, 'admins', uid));
+    const uidSnap = await getDoc(doc(firestore, 'admins', uid));
     if (uidSnap.exists()) {
       isAdmin = true;
       if ((uidSnap.data() as { role?: string }).role === 'super_admin') {
@@ -194,7 +226,7 @@ export async function checkAdminAccess(
 
   if (normalized && (!isAdmin || !isSuperAdmin)) {
     try {
-      const emailSnap = await getDoc(doc(db, 'admin_emails', normalized));
+      const emailSnap = await getDoc(doc(firestore, 'admin_emails', normalized));
       if (emailSnap.exists()) {
         isAdmin = true;
         if ((emailSnap.data() as { role?: string }).role === 'super_admin') {
@@ -228,10 +260,11 @@ export async function submitContactMessage(payload: {
     throw new Error(data.error || 'تعذر التحقق من الإرسال. يرجى المحاولة لاحقاً.');
   }
 
+  const firestore = getDbOrThrow();
   const messageId = buildDocId('msg');
   const path = `contact_messages/${messageId}`;
   try {
-    await setDoc(doc(db, 'contact_messages', messageId), {
+    await setDoc(doc(firestore, 'contact_messages', messageId), {
       senderName: payload.senderName.slice(0, 120),
       senderContact: payload.senderContact.slice(0, 150),
       subject: payload.subject.slice(0, 160),
@@ -245,9 +278,10 @@ export async function submitContactMessage(payload: {
 }
 
 export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>): Promise<void> {
+  const firestore = getDbOrThrow();
   const path = 'site_settings/main';
   try {
-    await setDoc(doc(db, 'site_settings', 'main'), {
+    await setDoc(doc(firestore, 'site_settings', 'main'), {
       logoUrl: sanitizeOptionalUrl(settings.logoUrl) || DEFAULT_SITE_SETTINGS.logoUrl,
       heroImageUrl: sanitizeOptionalUrl(settings.heroImageUrl),
       heroTitle: settings.heroTitle.trim().slice(0, 160),
@@ -263,9 +297,10 @@ export async function saveSiteSettings(settings: Omit<SiteSettings, 'updatedAt'>
 }
 
 export async function saveAboutInfo(about: Omit<AboutInfo, 'updatedAt'>): Promise<void> {
+  const firestore = getDbOrThrow();
   const path = 'about_info/main';
   try {
-    await setDoc(doc(db, 'about_info', 'main'), {
+    await setDoc(doc(firestore, 'about_info', 'main'), {
       definition: about.definition.trim().slice(0, 3000),
       originAndJourney: (about.originAndJourney ?? '').trim().slice(0, 3000),
       foundingStory: (about.foundingStory ?? '').trim().slice(0, 3000),
@@ -283,9 +318,10 @@ export async function saveAboutInfo(about: Omit<AboutInfo, 'updatedAt'>): Promis
 }
 
 export async function saveContactInfo(contact: Omit<ContactInfo, 'updatedAt'>): Promise<void> {
+  const firestore = getDbOrThrow();
   const path = 'contact_info/main';
   try {
-    await setDoc(doc(db, 'contact_info', 'main'), {
+    await setDoc(doc(firestore, 'contact_info', 'main'), {
       phones: (contact.phones ?? []).slice(0, 5).map((p) => p.trim().slice(0, 40)).filter(Boolean),
       whatsapp: (contact.whatsapp ?? '').trim().slice(0, 100),
       email: (contact.email ?? '').trim().slice(0, 150),
@@ -304,6 +340,7 @@ export async function saveProject(
   project: Omit<Project, 'id' | 'createdAt' | 'updatedAt'>,
   existingId?: string
 ): Promise<string> {
+  const firestore = getDbOrThrow();
   const id = existingId && /^[a-zA-Z0-9_-]+$/.test(existingId) ? existingId : buildDocId('proj');
   const path = `projects/${id}`;
   const cleanPayload = {
@@ -321,11 +358,11 @@ export async function saveProject(
   };
 
   try {
-    const snap = await getDoc(doc(db, 'projects', id));
+    const snap = await getDoc(doc(firestore, 'projects', id));
     if (snap.exists()) {
-      await updateDoc(doc(db, 'projects', id), cleanPayload);
+      await updateDoc(doc(firestore, 'projects', id), cleanPayload);
     } else {
-      await setDoc(doc(db, 'projects', id), {
+      await setDoc(doc(firestore, 'projects', id), {
         ...cleanPayload,
         createdAt: serverTimestamp(),
       });
@@ -357,9 +394,10 @@ export async function seedDefaultProjectsToFirestore(): Promise<void> {
 }
 
 export async function removeProject(id: string): Promise<void> {
+  const firestore = getDbOrThrow();
   const path = `projects/${id}`;
   try {
-    await deleteDoc(doc(db, 'projects', id));
+    await deleteDoc(doc(firestore, 'projects', id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -369,6 +407,7 @@ export async function saveActivity(
   activity: Omit<Activity, 'id' | 'createdAt' | 'updatedAt'>,
   existingId?: string
 ): Promise<string> {
+  const firestore = getDbOrThrow();
   const id = existingId && /^[a-zA-Z0-9_-]+$/.test(existingId) ? existingId : buildDocId('act');
   const path = `activities/${id}`;
   const cleanPayload = {
@@ -386,9 +425,9 @@ export async function saveActivity(
 
   try {
     if (existingId) {
-      await updateDoc(doc(db, 'activities', id), cleanPayload);
+      await updateDoc(doc(firestore, 'activities', id), cleanPayload);
     } else {
-      await setDoc(doc(db, 'activities', id), {
+      await setDoc(doc(firestore, 'activities', id), {
         ...cleanPayload,
         createdAt: serverTimestamp(),
       });
@@ -400,9 +439,10 @@ export async function saveActivity(
 }
 
 export async function removeActivity(id: string): Promise<void> {
+  const firestore = getDbOrThrow();
   const path = `activities/${id}`;
   try {
-    await deleteDoc(doc(db, 'activities', id));
+    await deleteDoc(doc(firestore, 'activities', id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -412,6 +452,7 @@ export async function saveNewsArticle(
   article: Omit<NewsArticle, 'id' | 'createdAt' | 'updatedAt'>,
   existingId?: string
 ): Promise<string> {
+  const firestore = getDbOrThrow();
   const id = existingId && /^[a-zA-Z0-9_-]+$/.test(existingId) ? existingId : buildDocId('news');
   const path = `news/${id}`;
   const cleanPayload = {
@@ -426,9 +467,9 @@ export async function saveNewsArticle(
 
   try {
     if (existingId) {
-      await updateDoc(doc(db, 'news', id), cleanPayload);
+      await updateDoc(doc(firestore, 'news', id), cleanPayload);
     } else {
-      await setDoc(doc(db, 'news', id), {
+      await setDoc(doc(firestore, 'news', id), {
         ...cleanPayload,
         createdAt: serverTimestamp(),
       });
@@ -440,9 +481,10 @@ export async function saveNewsArticle(
 }
 
 export async function removeNewsArticle(id: string): Promise<void> {
+  const firestore = getDbOrThrow();
   const path = `news/${id}`;
   try {
-    await deleteDoc(doc(db, 'news', id));
+    await deleteDoc(doc(firestore, 'news', id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -451,10 +493,11 @@ export async function removeNewsArticle(id: string): Promise<void> {
 export async function saveGalleryPhoto(
   photo: Omit<GalleryPhoto, 'id' | 'createdAt'>
 ): Promise<string> {
+  const firestore = getDbOrThrow();
   const id = buildDocId('photo');
   const path = `gallery_photos/${id}`;
   try {
-    await setDoc(doc(db, 'gallery_photos', id), {
+    await setDoc(doc(firestore, 'gallery_photos', id), {
       title: photo.title.trim().slice(0, 200),
       imageUrl: sanitizeOptionalUrl(photo.imageUrl),
       year: Math.max(1990, Math.min(2100, Math.trunc(photo.year))),
@@ -470,18 +513,20 @@ export async function saveGalleryPhoto(
 }
 
 export async function removeGalleryPhoto(id: string): Promise<void> {
+  const firestore = getDbOrThrow();
   const path = `gallery_photos/${id}`;
   try {
-    await deleteDoc(doc(db, 'gallery_photos', id));
+    await deleteDoc(doc(firestore, 'gallery_photos', id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
 export async function fetchContactMessages(): Promise<ContactMessage[]> {
+  const firestore = getDbOrThrow();
   const path = 'contact_messages';
   try {
-    const snap = await getDocs(collection(db, 'contact_messages'));
+    const snap = await getDocs(collection(firestore, 'contact_messages'));
     return snap.docs
       .map((d) => ({ ...(d.data() as Omit<ContactMessage, 'id'>), id: d.id }))
       .sort((a, b) => {
@@ -495,27 +540,30 @@ export async function fetchContactMessages(): Promise<ContactMessage[]> {
 }
 
 export async function markMessageStatus(id: string, status: 'read' | 'unread'): Promise<void> {
+  const firestore = getDbOrThrow();
   const path = `contact_messages/${id}`;
   try {
-    await updateDoc(doc(db, 'contact_messages', id), { status });
+    await updateDoc(doc(firestore, 'contact_messages', id), { status });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
 export async function removeContactMessage(id: string): Promise<void> {
+  const firestore = getDbOrThrow();
   const path = `contact_messages/${id}`;
   try {
-    await deleteDoc(doc(db, 'contact_messages', id));
+    await deleteDoc(doc(firestore, 'contact_messages', id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
 export async function fetchAdmins(): Promise<AdminUser[]> {
+  const firestore = getDbOrThrow();
   const path = 'admins';
   try {
-    const snap = await getDocs(collection(db, 'admins'));
+    const snap = await getDocs(collection(firestore, 'admins'));
     return snap.docs.map((d) => ({ ...(d.data() as Omit<AdminUser, 'uid'>), uid: d.id }));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
@@ -523,9 +571,10 @@ export async function fetchAdmins(): Promise<AdminUser[]> {
 }
 
 export async function fetchAdminEmails(): Promise<AdminEmailEntry[]> {
+  const firestore = getDbOrThrow();
   const path = 'admin_emails';
   try {
-    const snap = await getDocs(collection(db, 'admin_emails'));
+    const snap = await getDocs(collection(firestore, 'admin_emails'));
     return snap.docs
       .map((d) => {
         const data = d.data() as Omit<AdminEmailEntry, 'email'> & { email?: string };
@@ -545,7 +594,9 @@ export async function addAdminEmail(input: {
   displayName?: string;
   role: 'admin' | 'super_admin';
 }): Promise<string> {
-  const currentUser = auth.currentUser;
+  const firestore = getDbOrThrow();
+  const firebaseAuth = getAuthOrThrow();
+  const currentUser = firebaseAuth.currentUser;
   if (!currentUser || !currentUser.email || !currentUser.emailVerified) {
     throw new Error('يرجى تسجيل الدخول بحساب مشرف رئيسي موثق.');
   }
@@ -563,7 +614,7 @@ export async function addAdminEmail(input: {
   const path = `admin_emails/${emailKey}`;
 
   try {
-    const existingSnap = await getDoc(doc(db, 'admin_emails', emailKey));
+    const existingSnap = await getDoc(doc(firestore, 'admin_emails', emailKey));
     if (existingSnap.exists()) {
       throw new Error('هذا البريد الإلكتروني مضاف بالفعل إلى قائمة المشرفين.');
     }
@@ -578,7 +629,7 @@ export async function addAdminEmail(input: {
       payload.displayName = check.sanitizedDisplayName;
     }
 
-    await setDoc(doc(db, 'admin_emails', emailKey), payload);
+    await setDoc(doc(firestore, 'admin_emails', emailKey), payload);
     return emailKey;
   } catch (error) {
     if (error instanceof Error && error.message.includes('مضاف بالفعل')) {
@@ -592,10 +643,11 @@ export async function updateAdminEmail(
   email: string,
   updates: { displayName?: string; role: 'admin' | 'super_admin' }
 ): Promise<void> {
+  const firestore = getDbOrThrow();
   const emailKey = normalizeAdminEmail(email);
   const path = `admin_emails/${emailKey}`;
   try {
-    await updateDoc(doc(db, 'admin_emails', emailKey), {
+    await updateDoc(doc(firestore, 'admin_emails', emailKey), {
       displayName: (updates.displayName ?? '').trim().slice(0, MAX_ADMIN_DISPLAY_NAME_LEN),
       role: updates.role,
     });
@@ -605,20 +657,22 @@ export async function updateAdminEmail(
 }
 
 export async function removeAdminEmail(email: string): Promise<void> {
+  const firestore = getDbOrThrow();
   const emailKey = normalizeAdminEmail(email);
   if (emailKey === normalizeAdminEmail(BOOTSTRAP_ADMIN_EMAIL)) {
     throw new Error('لا يمكن حذف حساب المشرف الرئيسي.');
   }
   const path = `admin_emails/${emailKey}`;
   try {
-    await deleteDoc(doc(db, 'admin_emails', emailKey));
+    await deleteDoc(doc(firestore, 'admin_emails', emailKey));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
 export async function uploadAssociationImage(file: File): Promise<string> {
-  const user = auth.currentUser;
+  const firebaseAuth = getAuthOrThrow();
+  const user = firebaseAuth.currentUser;
   if (!user) {
     throw new Error('يرجى تسجيل الدخول بحساب الإدارة لرفع الصور.');
   }

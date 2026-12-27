@@ -7,7 +7,15 @@
    - **Framework Preset:** Vite
    - **Build Command:** `npm run build`
    - **Output Directory:** `dist`
-4. اضغط **Deploy**.
+4. إذا لم يكن ملف `firebase-applet-config.json` مرفوعاً داخل مستودع GitHub، أضف متغيرات البيئة التالية في إعدادات المشروع على Vercel (`Settings -> Environment Variables`) بنفس القيم الموجودة في `firebase-applet-config.json` حتى تعمل قاعدة البيانات وتسجيل دخول الإدارة:
+   - `VITE_FIREBASE_API_KEY`
+   - `VITE_FIREBASE_AUTH_DOMAIN`
+   - `VITE_FIREBASE_PROJECT_ID`
+   - `VITE_FIREBASE_STORAGE_BUCKET`
+   - `VITE_FIREBASE_MESSAGING_SENDER_ID`
+   - `VITE_FIREBASE_APP_ID`
+   - `VITE_FIREBASE_FIRESTORE_DATABASE_ID`
+5. اضغط **Deploy**.
 
 > **ملاحظة مهمة حول تسجيل الدخول عبر Google (Firebase):**
 > بعد الحصول على رابط Vercel (أو ربط النطاق الخاص بك)، أضفه إلى قائمة النطاقات المصرح بها في:

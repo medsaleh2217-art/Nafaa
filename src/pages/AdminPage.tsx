@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import { useSite } from '../context/SiteContext';
 import { OFFICIAL_LOGO_PATH } from '../data/defaults';
+import { isFirebaseConfigured } from '../lib/firebase';
+import { getFriendlyErrorMessage } from '../utils/association';
 import { SeoHead } from '../components/SeoHead';
 import {
   AdminAboutTab,
@@ -65,7 +67,7 @@ export function AdminPage() {
       await loginWithGoogle();
     } catch (err) {
       setAuthError(
-        err instanceof Error ? 'تعذر إتمام تسجيل الدخول. يرجى المحاولة مرة أخرى.' : 'حدث خطأ.'
+        getFriendlyErrorMessage(err, 'تعذر إتمام تسجيل الدخول. يرجى المحاولة مرة أخرى.')
       );
     }
   };
@@ -96,6 +98,11 @@ export function AdminPage() {
               منطقة مخصصة لإدارة محتوى موقع جمعية نافع للأعمال الخيرية. يرجى تسجيل الدخول بحساب الإدارة المعتمد.
             </p>
           </div>
+          {!isFirebaseConfigured && (
+            <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3 leading-relaxed">
+              إعدادات الربط السحابي غير مكتملة على هذا النطاق بعد. يرجى إضافة متغيرات Firebase في إعدادات الاستضافة.
+            </p>
+          )}
           {authError && (
             <p role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">
               {authError}
@@ -104,7 +111,8 @@ export function AdminPage() {
           <button
             type="button"
             onClick={handleLogin}
-            className="w-full py-3 rounded-lg bg-[#064E3B] text-white text-sm font-medium hover:bg-[#047857] transition-colors cursor-pointer"
+            disabled={!isFirebaseConfigured}
+            className="w-full py-3 rounded-lg bg-[#064E3B] text-white text-sm font-medium hover:bg-[#047857] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             تسجيل الدخول باستخدام Google
           </button>

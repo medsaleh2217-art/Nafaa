@@ -84,6 +84,10 @@ export function SiteProvider({ children }: { children: ReactNode }) {
   }, [refreshData]);
 
   useEffect(() => {
+    if (!auth) {
+      setAuthReady(true);
+      return;
+    }
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
       if (currentUser && currentUser.emailVerified) {
@@ -100,10 +104,14 @@ export function SiteProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const loginWithGoogle = useCallback(async () => {
+    if (!auth || !googleProvider) {
+      throw new Error('خدمة تسجيل الدخول غير مهيأة في هذه الاستضافة بعد.');
+    }
     await signInWithPopup(auth, googleProvider);
   }, []);
 
   const logout = useCallback(async () => {
+    if (!auth) return;
     await signOut(auth);
   }, []);
 
