@@ -88,6 +88,8 @@ export function AdminSettingsTab() {
           <input
             type="text"
             required
+            minLength={2}
+            maxLength={160}
             value={form.heroTitle}
             onChange={(e) => setForm((f) => ({ ...f, heroTitle: e.target.value }))}
             className="w-full px-4 py-2.5 rounded-lg border border-[#D4DDD7] bg-[#FAFBF9] text-sm focus:bg-white focus:border-[#047857] focus:outline-none"
@@ -99,6 +101,8 @@ export function AdminSettingsTab() {
           <textarea
             rows={3}
             required
+            minLength={2}
+            maxLength={500}
             value={form.heroSubtitle}
             onChange={(e) => setForm((f) => ({ ...f, heroSubtitle: e.target.value }))}
             className="w-full px-4 py-2.5 rounded-lg border border-[#D4DDD7] bg-[#FAFBF9] text-sm focus:bg-white focus:border-[#047857] focus:outline-none"

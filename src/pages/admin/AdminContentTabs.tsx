@@ -227,6 +227,8 @@ export function AdminProjectsTab() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <input
               required
+              minLength={2}
+              maxLength={160}
               placeholder="اسم المشروع"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -253,6 +255,7 @@ export function AdminProjectsTab() {
           <input
             required
             minLength={5}
+            maxLength={450}
             placeholder="ملخص قصير للمشروع"
             value={summary}
             onChange={(e) => setSummary(e.target.value)}
@@ -461,6 +464,8 @@ export function AdminActivitiesTab() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <input
               required
+              minLength={2}
+              maxLength={200}
               placeholder="عنوان النشاط"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -506,6 +511,7 @@ export function AdminActivitiesTab() {
           <input
             required
             minLength={5}
+            maxLength={500}
             placeholder="ملخص موجز للنشاط"
             value={summary}
             onChange={(e) => setSummary(e.target.value)}
@@ -657,6 +663,8 @@ export function AdminNewsTab() {
         <form onSubmit={handleSubmit} className="space-y-4">
           <input
             required
+            minLength={2}
+            maxLength={220}
             placeholder="عنوان الخبر"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
@@ -680,6 +688,7 @@ export function AdminNewsTab() {
           <input
             required
             minLength={5}
+            maxLength={500}
             placeholder="ملخص الخبر"
             value={summary}
             onChange={(e) => setSummary(e.target.value)}

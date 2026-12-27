@@ -6,9 +6,11 @@ import {
   getDocs,
   limit,
   orderBy,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 
@@ -248,14 +250,18 @@ export async function submitContactMessage(payload: {
   message: string;
   website?: string;
 }): Promise<void> {
-  // Server-side anti-spam & rate limit check
+  if (payload.website && payload.website.trim().length > 0) {
+    throw new Error('تم رفض الإرسال.');
+  }
+
+  // Server-side anti-spam & rate limit check when Node backend is running
   const guardRes = await fetch('/api/contact-guard', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ website: payload.website ?? '' }),
-  });
+  }).catch(() => null);
 
-  if (!guardRes.ok) {
+  if (guardRes && !guardRes.ok && guardRes.status !== 404 && guardRes.status !== 405) {
     const data = (await guardRes.json().catch(() => ({}))) as { error?: string };
     throw new Error(data.error || 'تعذر التحقق من الإرسال. يرجى المحاولة لاحقاً.');
   }
@@ -336,6 +342,87 @@ export async function saveContactInfo(contact: Omit<ContactInfo, 'updatedAt'>): 
   }
 }
 
+async function seedDefaultsIfEmpty(
+  collectionName: 'projects' | 'activities' | 'news' | 'gallery_photos',
+  excludeId?: string
+): Promise<boolean> {
+  const firestore = getDbOrThrow();
+  const existingSnap = await getDocs(query(collection(firestore, collectionName), limit(1)));
+  if (!existingSnap.empty) {
+    return false;
+  }
+
+  const batch = writeBatch(firestore);
+  const nowTs = serverTimestamp();
+
+  if (collectionName === 'projects') {
+    for (const proj of DEFAULT_PROJECTS) {
+      if (proj.id === excludeId) continue;
+      batch.set(doc(firestore, 'projects', proj.id), {
+        title: proj.title.trim().slice(0, 160),
+        slug: sanitizeSlug(proj.slug || proj.id),
+        category: proj.category.trim().slice(0, 80),
+        summary: proj.summary.trim().slice(0, 450),
+        description: proj.description.trim().slice(0, 6000),
+        goals: (proj.goals ?? []).slice(0, 15).map((g) => g.trim().slice(0, 300)).filter(Boolean),
+        mainImageUrl: sanitizeOptionalUrl(proj.mainImageUrl),
+        galleryUrls: (proj.galleryUrls ?? []).slice(0, 15).map((u) => sanitizeOptionalUrl(u)).filter(Boolean),
+        executionDate: (proj.executionDate ?? '').trim().slice(0, 60),
+        order: Number.isFinite(proj.order) ? Math.max(0, Math.min(1000, proj.order)) : 1,
+        createdAt: nowTs,
+        updatedAt: nowTs,
+      });
+    }
+  } else if (collectionName === 'activities') {
+    for (const act of DEFAULT_ACTIVITIES) {
+      if (act.id === excludeId) continue;
+      batch.set(doc(firestore, 'activities', act.id), {
+        title: act.title.trim().slice(0, 200),
+        summary: act.summary.trim().slice(0, 500),
+        details: (act.details ?? '').trim().slice(0, 6000),
+        year: Math.max(1990, Math.min(2100, Math.trunc(act.year))),
+        date: act.date.trim().slice(0, 40),
+        category: act.category.trim().slice(0, 80),
+        projectId: (act.projectId ?? '').trim().slice(0, 128),
+        projectTitle: (act.projectTitle ?? '').trim().slice(0, 160),
+        imageUrls: (act.imageUrls ?? []).slice(0, 15).map((u) => sanitizeOptionalUrl(u)).filter(Boolean),
+        createdAt: nowTs,
+        updatedAt: nowTs,
+      });
+    }
+  } else if (collectionName === 'news') {
+    for (const art of DEFAULT_NEWS) {
+      if (art.id === excludeId) continue;
+      batch.set(doc(firestore, 'news', art.id), {
+        title: art.title.trim().slice(0, 220),
+        summary: art.summary.trim().slice(0, 500),
+        content: art.content.trim().slice(0, 10000),
+        imageUrl: sanitizeOptionalUrl(art.imageUrl),
+        publishDate: art.publishDate.trim().slice(0, 40),
+        category: (art.category ?? '').trim().slice(0, 80),
+        createdAt: nowTs,
+        updatedAt: nowTs,
+      });
+    }
+  } else if (collectionName === 'gallery_photos') {
+    for (const photo of DEFAULT_GALLERY) {
+      if (photo.id === excludeId) continue;
+      batch.set(doc(firestore, 'gallery_photos', photo.id), {
+        title: photo.title.trim().slice(0, 200),
+        imageUrl: sanitizeOptionalUrl(photo.imageUrl),
+        year: Math.max(1990, Math.min(2100, Math.trunc(photo.year))),
+        category: photo.category.trim().slice(0, 80),
+        activityTitle: (photo.activityTitle ?? '').trim().slice(0, 200),
+        caption: (photo.caption ?? '').trim().slice(0, 400),
+        createdAt: nowTs,
+      });
+    }
+  }
+
+  await batch.commit();
+  return true;
+}
+
 export async function saveProject(
   project: Omit<Project, 'id' | 'createdAt' | 'updatedAt'>,
   existingId?: string
@@ -358,6 +445,7 @@ export async function saveProject(
   };
 
   try {
+    await seedDefaultsIfEmpty('projects', id);
     const snap = await getDoc(doc(firestore, 'projects', id));
     if (snap.exists()) {
       await updateDoc(doc(firestore, 'projects', id), cleanPayload);
@@ -397,7 +485,10 @@ export async function removeProject(id: string): Promise<void> {
   const firestore = getDbOrThrow();
   const path = `projects/${id}`;
   try {
-    await deleteDoc(doc(firestore, 'projects', id));
+    const seededOthers = await seedDefaultsIfEmpty('projects', id);
+    if (!seededOthers) {
+      await deleteDoc(doc(firestore, 'projects', id));
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -410,11 +501,15 @@ export async function saveActivity(
   const firestore = getDbOrThrow();
   const id = existingId && /^[a-zA-Z0-9_-]+$/.test(existingId) ? existingId : buildDocId('act');
   const path = `activities/${id}`;
+  const safeYear = Number.isFinite(activity.year)
+    ? Math.max(1990, Math.min(2100, Math.trunc(activity.year)))
+    : new Date().getFullYear();
+
   const cleanPayload = {
     title: activity.title.trim().slice(0, 200),
     summary: activity.summary.trim().slice(0, 500),
     details: (activity.details ?? '').trim().slice(0, 6000),
-    year: Math.max(1990, Math.min(2100, Math.trunc(activity.year))),
+    year: safeYear,
     date: activity.date.trim().slice(0, 40),
     category: activity.category.trim().slice(0, 80),
     projectId: (activity.projectId ?? '').trim().slice(0, 128),
@@ -424,7 +519,9 @@ export async function saveActivity(
   };
 
   try {
-    if (existingId) {
+    await seedDefaultsIfEmpty('activities', id);
+    const snap = await getDoc(doc(firestore, 'activities', id));
+    if (snap.exists()) {
       await updateDoc(doc(firestore, 'activities', id), cleanPayload);
     } else {
       await setDoc(doc(firestore, 'activities', id), {
@@ -442,7 +539,10 @@ export async function removeActivity(id: string): Promise<void> {
   const firestore = getDbOrThrow();
   const path = `activities/${id}`;
   try {
-    await deleteDoc(doc(firestore, 'activities', id));
+    const seededOthers = await seedDefaultsIfEmpty('activities', id);
+    if (!seededOthers) {
+      await deleteDoc(doc(firestore, 'activities', id));
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -466,7 +566,9 @@ export async function saveNewsArticle(
   };
 
   try {
-    if (existingId) {
+    await seedDefaultsIfEmpty('news', id);
+    const snap = await getDoc(doc(firestore, 'news', id));
+    if (snap.exists()) {
       await updateDoc(doc(firestore, 'news', id), cleanPayload);
     } else {
       await setDoc(doc(firestore, 'news', id), {
@@ -484,7 +586,10 @@ export async function removeNewsArticle(id: string): Promise<void> {
   const firestore = getDbOrThrow();
   const path = `news/${id}`;
   try {
-    await deleteDoc(doc(firestore, 'news', id));
+    const seededOthers = await seedDefaultsIfEmpty('news', id);
+    if (!seededOthers) {
+      await deleteDoc(doc(firestore, 'news', id));
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -496,11 +601,16 @@ export async function saveGalleryPhoto(
   const firestore = getDbOrThrow();
   const id = buildDocId('photo');
   const path = `gallery_photos/${id}`;
+  const safeYear = Number.isFinite(photo.year)
+    ? Math.max(1990, Math.min(2100, Math.trunc(photo.year)))
+    : new Date().getFullYear();
+
   try {
+    await seedDefaultsIfEmpty('gallery_photos', id);
     await setDoc(doc(firestore, 'gallery_photos', id), {
       title: photo.title.trim().slice(0, 200),
       imageUrl: sanitizeOptionalUrl(photo.imageUrl),
-      year: Math.max(1990, Math.min(2100, Math.trunc(photo.year))),
+      year: safeYear,
       category: photo.category.trim().slice(0, 80),
       activityTitle: (photo.activityTitle ?? '').trim().slice(0, 200),
       caption: (photo.caption ?? '').trim().slice(0, 400),
@@ -516,7 +626,10 @@ export async function removeGalleryPhoto(id: string): Promise<void> {
   const firestore = getDbOrThrow();
   const path = `gallery_photos/${id}`;
   try {
-    await deleteDoc(doc(firestore, 'gallery_photos', id));
+    const seededOthers = await seedDefaultsIfEmpty('gallery_photos', id);
+    if (!seededOthers) {
+      await deleteDoc(doc(firestore, 'gallery_photos', id));
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
