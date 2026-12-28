@@ -5,7 +5,6 @@ import {
   getDoc,
   getDocs,
   limit,
-  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -53,6 +52,7 @@ import {
   buildDocId,
   MAX_ADMIN_DISPLAY_NAME_LEN,
   normalizeAdminEmail,
+  normalizeAssociationCopy,
   sanitizeOptionalUrl,
   sanitizeSlug,
   validateAdminEmailInput,
@@ -94,15 +94,23 @@ export async function fetchPublicSiteData(): Promise<PublicSiteBundle> {
       getDocs(collection(firestore, 'gallery_photos')).catch(() => null),
     ]);
 
-  const settings: SiteSettings = settingsSnap?.exists()
+  const rawSettings: SiteSettings = settingsSnap?.exists()
     ? { ...DEFAULT_SITE_SETTINGS, ...(settingsSnap.data() as Partial<SiteSettings>) }
     : DEFAULT_SITE_SETTINGS;
+  const settings: SiteSettings = {
+    ...rawSettings,
+    heroTitle: normalizeAssociationCopy(rawSettings.heroTitle),
+    heroSubtitle: normalizeAssociationCopy(rawSettings.heroSubtitle),
+    aboutSummary: rawSettings.aboutSummary ? normalizeAssociationCopy(rawSettings.aboutSummary) : rawSettings.aboutSummary,
+    missionHighlight: rawSettings.missionHighlight ? normalizeAssociationCopy(rawSettings.missionHighlight) : rawSettings.missionHighlight,
+    ctaTitle: rawSettings.ctaTitle ? normalizeAssociationCopy(rawSettings.ctaTitle) : rawSettings.ctaTitle,
+  };
 
   const remoteAbout = aboutSnap?.exists() ? (aboutSnap.data() as Partial<AboutInfo>) : undefined;
   const pickText = (remote: string | undefined, fallback: string | undefined) =>
-    remote && remote.trim().length > 0 ? remote : fallback ?? '';
+    normalizeAssociationCopy(remote && remote.trim().length > 0 ? remote : fallback ?? '');
   const pickList = (remote: string[] | undefined, fallback: string[] | undefined) =>
-    remote && remote.length > 0 ? remote : fallback ?? [];
+    (remote && remote.length > 0 ? remote : fallback ?? []).map((item) => normalizeAssociationCopy(item));
 
   const about: AboutInfo = remoteAbout
     ? {
@@ -142,14 +150,19 @@ export async function fetchPublicSiteData(): Promise<PublicSiteBundle> {
       ? [...remoteProjects]
           .map((proj) => {
             const fallback = defaultProjectMap.get(proj.id) ?? defaultProjectMap.get(proj.slug);
-            if (!fallback) return proj;
             return {
               ...proj,
-              mainImageUrl: proj.mainImageUrl?.trim() ? proj.mainImageUrl : fallback.mainImageUrl,
+              title: normalizeAssociationCopy(proj.title),
+              summary: normalizeAssociationCopy(proj.summary),
+              description: normalizeAssociationCopy(proj.description),
+              goals: (proj.goals ?? []).map((g) => normalizeAssociationCopy(g)),
+              mainImageUrl: proj.mainImageUrl?.trim()
+                ? proj.mainImageUrl
+                : fallback?.mainImageUrl,
               galleryUrls:
                 proj.galleryUrls && proj.galleryUrls.length > 0
                   ? proj.galleryUrls
-                  : fallback.galleryUrls,
+                  : fallback?.galleryUrls,
             };
           })
           .sort((a, b) => (a.order ?? 99) - (b.order ?? 99))
@@ -157,21 +170,49 @@ export async function fetchPublicSiteData(): Promise<PublicSiteBundle> {
 
   const remoteActivities: Activity[] = activitiesSnap
     ? activitiesSnap.docs
-        .map((d) => ({ ...(d.data() as Omit<Activity, 'id'>), id: d.id }))
+        .map((d) => {
+          const data = d.data() as Omit<Activity, 'id'>;
+          return {
+            ...data,
+            id: d.id,
+            title: normalizeAssociationCopy(data.title),
+            summary: normalizeAssociationCopy(data.summary),
+            details: data.details ? normalizeAssociationCopy(data.details) : data.details,
+            projectTitle: data.projectTitle ? normalizeAssociationCopy(data.projectTitle) : data.projectTitle,
+          };
+        })
         .sort((a, b) => b.year - a.year || b.date.localeCompare(a.date))
     : [];
   const activities = remoteActivities.length > 0 ? remoteActivities : DEFAULT_ACTIVITIES;
 
   const remoteNews: NewsArticle[] = newsSnap
     ? newsSnap.docs
-        .map((d) => ({ ...(d.data() as Omit<NewsArticle, 'id'>), id: d.id }))
+        .map((d) => {
+          const data = d.data() as Omit<NewsArticle, 'id'>;
+          return {
+            ...data,
+            id: d.id,
+            title: normalizeAssociationCopy(data.title),
+            summary: normalizeAssociationCopy(data.summary),
+            content: normalizeAssociationCopy(data.content),
+          };
+        })
         .sort((a, b) => b.publishDate.localeCompare(a.publishDate))
     : [];
   const news = remoteNews.length > 0 ? remoteNews : DEFAULT_NEWS;
 
   const remoteGallery: GalleryPhoto[] = gallerySnap
     ? gallerySnap.docs
-        .map((d) => ({ ...(d.data() as Omit<GalleryPhoto, 'id'>), id: d.id }))
+        .map((d) => {
+          const data = d.data() as Omit<GalleryPhoto, 'id'>;
+          return {
+            ...data,
+            id: d.id,
+            title: normalizeAssociationCopy(data.title),
+            activityTitle: data.activityTitle ? normalizeAssociationCopy(data.activityTitle) : data.activityTitle,
+            caption: data.caption ? normalizeAssociationCopy(data.caption) : data.caption,
+          };
+        })
         .sort((a, b) => b.year - a.year)
     : [];
   const gallery = remoteGallery.length > 0 ? remoteGallery : DEFAULT_GALLERY;
@@ -817,6 +858,3 @@ export async function uploadAssociationImage(file: File): Promise<string> {
   return data.url;
 }
 
-// Keep unused imports clean: orderBy, limit reserved for paginated future views
-void orderBy;
-void limit;

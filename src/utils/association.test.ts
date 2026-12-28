@@ -11,6 +11,7 @@ import {
   isSafeHttpOrLocalUrl,
   isSafeMapEmbedUrl,
   normalizeAdminEmail,
+  normalizeAssociationCopy,
   sanitizeOptionalUrl,
   sanitizeSlug,
   splitLinesToList,
@@ -158,4 +159,32 @@ test('isSafeMapEmbedUrl allows only HTTPS Google Maps or OpenStreetMap hosts', (
   assert.equal(isSafeMapEmbedUrl('javascript:alert(1)'), false);
 });
 
+test('normalizeAssociationCopy replaces legacy family/disability phrasing and restricted region wording', () => {
+  assert.equal(
+    normalizeAssociationCopy('مساعدة الأسر الفقيرة والمتعففة ومحدودة الدخل'),
+    'مساعدة الأسر المتعففة ومحدودة الدخل'
+  );
+  assert.equal(
+    normalizeAssociationCopy('تشمل: الأسر الفقيرة، والأسر المتعففة، والأسر محدودة الدخل'),
+    'تشمل: الأسر المتعففة، والأسر محدودة الدخل'
+  );
+  assert.equal(
+    normalizeAssociationCopy('دعم الأسر المحتاجة والأسر المتعففة والمحتاجة ومساعدة الأسر المحتاجة'),
+    'دعم الأسر المتعففة والأسر المتعففة ومساعدة الأسر المتعففة'
+  );
+  assert.equal(
+    normalizeAssociationCopy('رعاية ذوي الاحتياجات الخاصة ودعم ذوو الاحتياجات الخاصة والمعاقون والمعاقين'),
+    'رعاية أصحاب الهمم ودعم أصحاب الهمم وأصحاب الهمم وأصحاب الهمم'
+  );
+  assert.equal(
+    normalizeAssociationCopy('رعاية الأيتام في مدينة لعيون والحوضين ولعصابة ونواكشوط'),
+    'رعاية الأيتام في عموم الجمهورية الإسلامية الموريتانية انطلاقاً من مقرها في مدينة لعيون'
+  );
+  assert.equal(
+    normalizeAssociationCopy('مواصلة الدعم الاجتماعي في لعيون والحوضين ولعصابة ونواكشوط.'),
+    'مواصلة الدعم الاجتماعي في عموم موريتانيا انطلاقاً من المقر الرئيسي في مدينة لعيون.'
+  );
+  const alreadyClean = 'دعم الأسر المتعففة ورعاية أصحاب الهمم في عموم موريتانيا';
+  assert.equal(normalizeAssociationCopy(alreadyClean), alreadyClean);
+});
 

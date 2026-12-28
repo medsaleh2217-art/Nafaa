@@ -40,7 +40,7 @@ const SHORT_TITLES: Record<string, string> = {
   'school-bags': 'الحقائب المدرسية',
   'mahadra-quran': 'تحفيظ القرآن',
   'social-aid': 'المساعدات الاجتماعية',
-  'needy-families': 'دعم الأسر المحتاجة',
+  'needy-families': 'دعم الأسر المتعففة',
   'humanitarian-initiatives': 'المبادرات الخيرية',
 };
 
@@ -86,7 +86,7 @@ export function HomePage() {
     <div className="bg-white">
       <SeoHead
         title="الرئيسية"
-        description="الموقع الرسمي لجمعية نافع للأعمال الخيرية بمدينة لعيون، موريتانيا — معاً نصنع أثراً يبقى."
+        description="الموقع الرسمي لجمعية نافع للأعمال الخيرية ومقرها الرئيسي في مدينة لعيون لخدمة عموم موريتانيا — معاً نصنع أثراً يبقى."
       />
 
       {/* Full-Bleed Emerald Photo Hero Slider with Sweeping Gold/White Curve */}
