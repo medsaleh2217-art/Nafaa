@@ -1,23 +1,19 @@
+export const NEW_YEAR_GREETING_ENABLED = true;
 export const NEW_YEAR_GREETING_SESSION_KEY = 'nafe_newyear_2027_seen_v1';
-export const NEW_YEAR_START_ISO = '2026-12-31T00:00:00';
-export const NEW_YEAR_END_ISO = '2027-01-07T23:59:59.999';
 
 export interface GreetingVisibilityContext {
   pathname: string;
   search: string;
-  now: Date;
   alreadySeen: boolean;
-}
-
-export function isWithinNewYearWindow(now: Date): boolean {
-  const timestamp = now.getTime();
-  if (!Number.isFinite(timestamp)) return false;
-  const start = new Date(NEW_YEAR_START_ISO).getTime();
-  const end = new Date(NEW_YEAR_END_ISO).getTime();
-  return timestamp >= start && timestamp <= end;
+  enabled?: boolean;
 }
 
 export function evaluateNewYearGreetingVisibility(ctx: GreetingVisibilityContext): boolean {
+  const isEnabled = ctx.enabled ?? NEW_YEAR_GREETING_ENABLED;
+  if (!isEnabled) {
+    return false;
+  }
+
   if (ctx.pathname === '/admin' || ctx.pathname.startsWith('/admin/')) {
     return false;
   }
@@ -25,10 +21,6 @@ export function evaluateNewYearGreetingVisibility(ctx: GreetingVisibilityContext
   const params = new URLSearchParams(ctx.search);
   if (params.get('autostart') === '1') {
     return false;
-  }
-
-  if (params.get('greeting') === '1') {
-    return true;
   }
 
   if (ctx.pathname !== '/') {
@@ -39,13 +31,7 @@ export function evaluateNewYearGreetingVisibility(ctx: GreetingVisibilityContext
     return false;
   }
 
-  return isWithinNewYearWindow(ctx.now);
-}
-
-export function isGreetingPreviewRequested(search?: string): boolean {
-  if (typeof window === 'undefined' && search === undefined) return false;
-  const raw = search ?? window.location.search;
-  return new URLSearchParams(raw).get('greeting') === '1';
+  return true;
 }
 
 export function hasSeenNewYearGreeting(): boolean {
@@ -66,7 +52,7 @@ export function markNewYearGreetingSeen(): void {
   }
 }
 
-export function shouldShowNewYearGreeting(now: Date = new Date()): boolean {
+export function shouldShowNewYearGreeting(): boolean {
   if (typeof window === 'undefined') return false;
   const params = new URLSearchParams(window.location.search);
   if (params.get('autostart') === '1') {
@@ -77,7 +63,6 @@ export function shouldShowNewYearGreeting(now: Date = new Date()): boolean {
   return evaluateNewYearGreetingVisibility({
     pathname: window.location.pathname,
     search: window.location.search,
-    now,
     alreadySeen: hasSeenNewYearGreeting(),
   });
 }

@@ -15,6 +15,7 @@ import { PageHeader } from '../components/PageHeader';
 import { Reveal } from '../components/Reveal';
 import { SeoHead } from '../components/SeoHead';
 import { InteractiveCard } from '../components/MotionPrimitives';
+import { FounderTributeVideo } from '../components/FounderTributeVideo';
 
 export function AboutPage() {
   const { about } = useSite();
@@ -175,6 +176,10 @@ export function AboutPage() {
                   {about.currentManagement}
                 </p>
               </div>
+            </div>
+
+            <div className="p-6 sm:p-8 bg-[#F4F8F6]">
+              <FounderTributeVideo />
             </div>
 
             <div className="p-7 sm:p-10 space-y-6">

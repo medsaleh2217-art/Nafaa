@@ -8,6 +8,7 @@ import { PageHeader } from '../components/PageHeader';
 import { Reveal } from '../components/Reveal';
 import { SeoHead } from '../components/SeoHead';
 import { extractUniqueYears, filterGalleryPhotos } from '../utils/association';
+import { FounderTributeVideo } from '../components/FounderTributeVideo';
 
 export function GalleryPage() {
   const { gallery } = useSite();
@@ -61,7 +62,12 @@ export function GalleryPage() {
         description="صور ومقاطع أصلية وموثقة من أنشطة ومبادرات الجمعية، مصنفة حسب المجال والسنة."
       />
 
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-14 sm:py-20 space-y-16">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-14 sm:py-20 space-y-14">
+        {/* Narrated Founder Tribute Documentary Video */}
+        <Reveal>
+          <FounderTributeVideo />
+        </Reveal>
+
         {/* Featured Real Field Video */}
         <Reveal>
           <section

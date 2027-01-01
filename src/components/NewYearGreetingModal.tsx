@@ -57,13 +57,57 @@ export function NewYearGreetingModal({
     };
   }, [dismiss]);
 
-  // Always attempt autoplay with full Arabic audio enabled by default
+  // Autoplay immediately on mount:
+  // 1) Try unmuted autoplay first so sound plays straight away whenever permitted.
+  // 2) If a strict browser blocks unmuted autoplay before any user gesture,
+  //    immediately fall back to muted autoplay so the video plays right away with NO play button needed,
+  //    and silently unmute on the very first touch/click/key anywhere.
   useEffect(() => {
     const vid = videoRef.current;
     if (!vid) return;
 
+    vid.setAttribute('playsinline', '');
+    vid.setAttribute('webkit-playsinline', '');
+
     let cancelled = false;
-    const tryPlayWithSound = async () => {
+    let cleanupGesture: (() => void) | null = null;
+
+    const attachAutoUnmute = () => {
+      const unlockSound = () => {
+        const el = videoRef.current;
+        if (!el || closedRef.current) {
+          cleanupGesture?.();
+          cleanupGesture = null;
+          return;
+        }
+        el.muted = false;
+        el.volume = 1;
+        if (el.paused) {
+          void el.play().then(() => {
+            if (!cancelled) setNeedsPlayTap(false);
+          }).catch(() => {});
+        }
+        if (!el.muted) {
+          cleanupGesture?.();
+          cleanupGesture = null;
+        }
+      };
+
+      const events: Array<keyof WindowEventMap> = [
+        'pointerdown',
+        'touchstart',
+        'touchend',
+        'click',
+        'keydown',
+      ];
+      events.forEach((evt) => window.addEventListener(evt, unlockSound, { capture: true, passive: true }));
+      cleanupGesture = () => {
+        events.forEach((evt) => window.removeEventListener(evt, unlockSound, { capture: true }));
+      };
+    };
+
+    const startPlayback = async () => {
+      // Attempt 1: play immediately with full Arabic sound
       try {
         vid.muted = false;
         vid.volume = 1;
@@ -71,42 +115,46 @@ export function NewYearGreetingModal({
         if (!cancelled) {
           setNeedsPlayTap(false);
         }
+        return;
       } catch {
-        // Strict autoplay policy blocked unmuted playback: wait cleanly for first user tap to play with full sound
+        // Unmuted autoplay blocked by browser policy before first user gesture
+      }
+
+      // Attempt 2: immediately play muted so animation starts automatically with zero button press required
+      try {
+        vid.muted = true;
+        await vid.play();
+        if (!cancelled) {
+          setNeedsPlayTap(false);
+          attachAutoUnmute();
+        }
+      } catch {
+        // Ultra-rare strict mode (e.g. battery saver blocking even muted video autoplay)
         if (!cancelled) {
           setNeedsPlayTap(true);
+          attachAutoUnmute();
         }
       }
     };
 
-    void tryPlayWithSound();
+    void startPlayback();
 
-    // If a strict browser blocked initial sound autoplay, start with sound on the very first click/tap anywhere
-    const resumeOnGesture = () => {
-      const el = videoRef.current;
-      if (!el || !el.paused || closedRef.current) return;
-      el.muted = false;
-      el.volume = 1;
-      void el.play().then(() => {
-        if (!cancelled) setNeedsPlayTap(false);
-      }).catch(() => {});
-    };
-
-    window.addEventListener('pointerdown', resumeOnGesture, { once: true });
     return () => {
       cancelled = true;
-      window.removeEventListener('pointerdown', resumeOnGesture);
+      cleanupGesture?.();
     };
   }, []);
 
   const handleTapVideo = () => {
     const vid = videoRef.current;
-    if (!vid || !needsPlayTap) return;
+    if (!vid) return;
     vid.muted = false;
     vid.volume = 1;
-    void vid.play().then(() => {
-      setNeedsPlayTap(false);
-    }).catch(() => {});
+    if (vid.paused) {
+      void vid.play().then(() => {
+        setNeedsPlayTap(false);
+      }).catch(() => {});
+    }
   };
 
   return (
@@ -148,14 +196,13 @@ export function NewYearGreetingModal({
         {/* Refined 16:9 gold-rimmed floating video surface */}
         <div
           onClick={handleTapVideo}
-          className={`relative w-full aspect-video rounded-[18px] sm:rounded-[22px] overflow-hidden border border-[#E9C85D]/60 bg-[#032518] shadow-[0_28px_75px_-16px_rgba(2,24,15,0.72),0_0_0_1px_rgba(255,255,255,0.12)] ${
-            needsPlayTap ? 'cursor-pointer' : ''
-          }`}
+          className="relative w-full aspect-video rounded-[18px] sm:rounded-[22px] overflow-hidden border border-[#E9C85D]/60 bg-[#032518] shadow-[0_28px_75px_-16px_rgba(2,24,15,0.72),0_0_0_1px_rgba(255,255,255,0.12)] cursor-pointer"
         >
           <video
             ref={videoRef}
             src={VIDEO_SRC}
             poster={VIDEO_POSTER}
+            autoPlay
             playsInline
             preload="auto"
             onPlay={() => setNeedsPlayTap(false)}
@@ -171,7 +218,7 @@ export function NewYearGreetingModal({
           />
         </div>
 
-        {/* Minimal icon-only play cue placed below the frame ONLY if a strict browser blocks unmuted autoplay */}
+        {/* Shown ONLY in rare strict device modes where even muted video autoplay is blocked */}
         {needsPlayTap && (
           <div className="mt-4 flex justify-center">
             <button

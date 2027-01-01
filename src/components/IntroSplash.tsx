@@ -17,9 +17,6 @@ export function shouldShowIntro(): boolean {
     markIntroSeen();
     return false;
   }
-  if (params.get('greeting') === '1') {
-    return false;
-  }
   if (window.location.pathname !== '/') return false;
   try {
     return window.sessionStorage.getItem(INTRO_SESSION_KEY) !== '1';
