@@ -4,8 +4,6 @@ import { AnimatePresence, MotionConfig } from 'framer-motion';
 import { SiteProvider, useSite } from './context/SiteContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { IntroSplash, shouldShowIntro } from './components/IntroSplash';
-import { NewYearGreetingModal } from './components/NewYearGreetingModal';
-import { shouldShowNewYearGreeting } from './utils/greeting';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { AnimatedPage, ScrollProgressRail } from './components/MotionPrimitives';
@@ -50,13 +48,7 @@ function PublicRoutes() {
 
 function AppShell() {
   const { settings } = useSite();
-  const location = useLocation();
   const [showIntro, setShowIntro] = useState<boolean>(() => shouldShowIntro());
-  const [showGreeting, setShowGreeting] = useState<boolean>(() => shouldShowNewYearGreeting());
-  const canDisplayGreeting =
-    showGreeting &&
-    !showIntro &&
-    location.pathname === '/';
 
   return (
     <>
@@ -65,12 +57,6 @@ function AppShell() {
         <IntroSplash
           logoUrl={settings.logoUrl}
           onFinish={() => setShowIntro(false)}
-        />
-      )}
-      {canDisplayGreeting && (
-        <NewYearGreetingModal
-          logoUrl={settings.logoUrl}
-          onClose={() => setShowGreeting(false)}
         />
       )}
 
